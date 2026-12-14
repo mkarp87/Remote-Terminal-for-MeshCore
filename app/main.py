@@ -64,6 +64,7 @@ from app.routers import (
     channels,
     contacts,
     debug,
+    display,
     fanout,
     health,
     messages,
@@ -213,6 +214,7 @@ app.include_router(repeaters.router, prefix="/api")
 app.include_router(rooms.router, prefix="/api")
 app.include_router(channels.router, prefix="/api")
 app.include_router(messages.router, prefix="/api")
+app.include_router(display.router, prefix="/api")
 app.include_router(packets.router, prefix="/api")
 app.include_router(read_state.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
