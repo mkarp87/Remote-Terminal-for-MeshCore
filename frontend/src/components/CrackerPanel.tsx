@@ -1,3 +1,4 @@
+import { GlobalChannelDirectory } from './GlobalChannelDirectory';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { GroupTextCracker, type ProgressReport } from 'meshcore-hashtag-cracker';
 import NoSleep from 'nosleep.js';
@@ -433,6 +434,7 @@ export function CrackerPanel({
 
   return (
     <div className="flex flex-col h-full p-3 gap-3 bg-background border-t border-border overflow-auto">
+      <GlobalChannelDirectory onChannelCreate={onChannelCreate} />
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2">
           <label htmlFor="cracker-max-length" className="text-sm text-muted-foreground">

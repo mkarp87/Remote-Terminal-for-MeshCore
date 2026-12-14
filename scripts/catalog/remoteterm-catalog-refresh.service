@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh RemoteTerm global channel catalog
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/remoteterm-catalog-refresh.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/karpsadmin/Remote-Terminal-for-MeshCore/data
+PrivateTmp=true

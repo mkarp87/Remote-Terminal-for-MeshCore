@@ -420,3 +420,52 @@ async def delete_channel(key: str) -> dict:
     broadcast_event("channel_deleted", {"key": key})
 
     return {"status": "ok"}
+
+
+@router.get("/global-directory")
+async def global_directory(scan: bool = False) -> dict:
+    """Browse a locally downloaded public catalog; optionally scan unknown packets."""
+    import asyncio
+    import json
+    from pathlib import Path
+
+    from app.decoder import PayloadType, decrypt_group_text
+
+    path = Path(__file__).resolve().parents[2] / "data" / "global-channel-catalog.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            503, "Global catalog missing or invalid; run the catalog refresh command"
+        ) from exc
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise HTTPException(503, "Expected a JSON array of channel names")
+    names = sorted({n for x in raw if (n := _normalize_bulk_hashtag_name(x))})
+    if len(names) > 50000:
+        raise HTTPException(503, "Catalog exceeds size limit")
+    existing = {c.key.upper() for c in await ChannelRepository.get_all()}
+    rows = []
+    buckets = {}
+    for name in names:
+        key = sha256(name.encode()).digest()[:16]
+        row = {
+            "name": name,
+            "key": key.hex().upper(),
+            "added": key.hex().upper() in existing,
+            "packets": 0,
+            "last_heard": None,
+        }
+        rows.append(row)
+        if not row["added"]:
+            buckets.setdefault(sha256(key).digest()[0], []).append((key, row))
+    if scan:
+        async for _, data, timestamp in RawPacketRepository.stream_all_undecrypted():
+            packet = parse_packet(data)
+            if packet and packet.payload_type == PayloadType.GROUP_TEXT and packet.payload:
+                for key, row in buckets.get(packet.payload[0], []):
+                    result = decrypt_group_text(packet.payload, key)
+                    if result and result.sender and result.message:
+                        row["packets"] += 1
+                        row["last_heard"] = max(row["last_heard"] or 0, timestamp)
+            await asyncio.sleep(0)
+    return {"channels": rows, "scanned": scan}
