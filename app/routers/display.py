@@ -22,9 +22,11 @@ from app.services.radio_runtime import radio_runtime as radio_manager
 
 router = APIRouter(prefix="/display", tags=["display"])
 
-ACTIVITY_WINDOW_SECONDS = 15 * 60
-# Upper bound on the rows read to count recent activity.
+DEFAULT_WINDOW_MINUTES = 15
+# Upper bound on the rows read for the latest messages and recent senders.
 SCAN_LIMIT = 500
+# Upper bound on the rows counted for channel activity.
+ACTIVITY_LIMIT = 20_000
 
 
 class DisplayMessage(BaseModel):
@@ -47,6 +49,7 @@ class DisplayFeed(BaseModel):
     messages: list[DisplayMessage]
     activity: list[DisplayActivity]
     heard: list[str]
+    window_minutes: int
 
 
 def _path_label(message: Message) -> str:
@@ -87,6 +90,12 @@ async def display_feed(
     limit: int = Query(default=12, ge=1, le=50),
     include_direct: bool = Query(default=True, description="Include direct messages"),
     tz: str | None = Query(default=None, description="IANA time zone, e.g. America/Chicago"),
+    window: int = Query(
+        default=DEFAULT_WINDOW_MINUTES,
+        ge=1,
+        le=24 * 60,
+        description="Minutes of channel activity to count",
+    ),
 ) -> DisplayFeed:
     """Latest messages, channel activity and recent senders for a display."""
     zone = None
@@ -114,11 +123,18 @@ async def display_feed(
         return channels.get(message.conversation_key.upper(), "Unknown channel")
 
     now = time.time()
+    recent = await MessageRepository.get_all(
+        limit=ACTIVITY_LIMIT,
+        msg_type=None if include_direct else "CHAN",
+        after=int(now) - window * 60,
+        after_id=0,
+        blocked_keys=settings.blocked_keys or None,
+        blocked_names=settings.blocked_names or None,
+    )
     counts: dict[str, int] = {}
-    for message in rows:
-        if message.received_at >= now - ACTIVITY_WINDOW_SECONDS:
-            name = channel_name(message)
-            counts[name] = counts.get(name, 0) + 1
+    for message in recent:
+        name = channel_name(message)
+        counts[name] = counts.get(name, 0) + 1
 
     names: dict[str, str] = {}
     messages: list[DisplayMessage] = []
@@ -152,4 +168,5 @@ async def display_feed(
             for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         ],
         heard=heard,
+        window_minutes=window,
     )

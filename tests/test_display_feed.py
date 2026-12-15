@@ -60,3 +60,25 @@ async def test_feed_can_hide_direct_messages(test_db, client):
 async def test_feed_rejects_unknown_time_zone(test_db, client):
     response = await client.get("/api/display/feed?tz=Nowhere/City")
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_feed_counts_activity_over_the_chosen_window(test_db, client):
+    now = int(time.time())
+    for age_minutes in (5, 45, 300):
+        await MessageRepository.create(
+            msg_type="CHAN",
+            text=f"Unit: {age_minutes}",
+            received_at=now - age_minutes * 60,
+            conversation_key="AB" * 16,
+            sender_timestamp=now - age_minutes * 60,
+        )
+
+    default = (await client.get("/api/display/feed")).json()
+    hour = (await client.get("/api/display/feed?window=60")).json()
+    eight = (await client.get("/api/display/feed?window=480")).json()
+
+    assert default["window_minutes"] == 15
+    assert [a["count"] for a in default["activity"]] == [1]
+    assert [a["count"] for a in hour["activity"]] == [2]
+    assert [a["count"] for a in eight["activity"]] == [3]
