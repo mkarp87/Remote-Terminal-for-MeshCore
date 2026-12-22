@@ -20,6 +20,8 @@ export function GlobalChannelDirectory({
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
   const [historical, setHistorical] = useState(true);
+  const [tryName, setTryName] = useState('');
+  const [tried, setTried] = useState<Entry | null>(null);
   async function load(scan: boolean) {
     setBusy(true);
     setError('');
@@ -30,6 +32,24 @@ export function GlobalChannelDirectory({
       setRows(data.channels);
       setHeard(scan);
       setSelected([]);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function testName() {
+    const name = tryName.trim();
+    if (!name) return;
+    setBusy(true);
+    setError('');
+    setTried(null);
+    try {
+      const res = await fetch(
+        `./api/channels/global-directory/try?name=${encodeURIComponent(name)}`
+      );
+      if (!res.ok) throw new Error(await res.text());
+      setTried((await res.json()) as Entry);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -127,6 +147,47 @@ export function GlobalChannelDirectory({
         >
           Add selected ({targets.length})
         </button>
+      </div>
+      <div className="flex flex-wrap gap-2 items-center">
+        <input
+          className="bg-muted border rounded px-2"
+          placeholder="Test a channel name, e.g. #mygroup"
+          aria-label="Channel name to test"
+          value={tryName}
+          onChange={(e) => setTryName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void testName();
+          }}
+        />
+        <button
+          className="border rounded px-2"
+          disabled={busy || !tryName.trim()}
+          onClick={() => void testName()}
+        >
+          Test name
+        </button>
+        {tried && (
+          <span role="status">
+            {tried.name}: {tried.packets} matching stored packet{tried.packets === 1 ? '' : 's'}
+            {tried.last_heard
+              ? `, last heard ${new Date(tried.last_heard * 1000).toLocaleString()}`
+              : ''}
+            {tried.added ? ' (already added)' : ''}
+          </span>
+        )}
+        {tried && !tried.added && (
+          <button
+            className="border rounded px-2"
+            disabled={busy}
+            onClick={() =>
+              void onChannelCreate(tried.name, tried.key).then(() =>
+                setTried({ ...tried, added: true })
+              )
+            }
+          >
+            Add {tried.name}
+          </button>
+        )}
       </div>
       {notice && <p role="status">{notice}</p>}
       {busy && <p>Working…</p>}

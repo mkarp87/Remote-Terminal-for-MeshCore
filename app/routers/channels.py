@@ -1,5 +1,8 @@
+import asyncio
+import json
 import logging
 from hashlib import sha256
+from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from pydantic import BaseModel, Field
@@ -422,18 +425,33 @@ async def delete_channel(key: str) -> dict:
     return {"status": "ok"}
 
 
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "data" / "global-channel-catalog.json"
+
+
+async def _scan_undecrypted(buckets: dict[int, list[tuple[bytes, dict]]]) -> None:
+    """Count stored undecrypted group texts that decrypt with a candidate key.
+
+    ``buckets`` maps a channel hash byte to ``(key, row)`` pairs; a matching row gets
+    its ``packets`` count raised and ``last_heard`` moved forward.
+    """
+    from app.decoder import PayloadType, decrypt_group_text
+
+    async for _, data, timestamp in RawPacketRepository.stream_all_undecrypted():
+        packet = parse_packet(data)
+        if packet and packet.payload_type == PayloadType.GROUP_TEXT and packet.payload:
+            for key, row in buckets.get(packet.payload[0], []):
+                result = decrypt_group_text(packet.payload, key)
+                if result and result.sender and result.message:
+                    row["packets"] += 1
+                    row["last_heard"] = max(row["last_heard"] or 0, timestamp)
+        await asyncio.sleep(0)
+
+
 @router.get("/global-directory")
 async def global_directory(scan: bool = False) -> dict:
     """Browse a locally downloaded public catalog; optionally scan unknown packets."""
-    import asyncio
-    import json
-    from pathlib import Path
-
-    from app.decoder import PayloadType, decrypt_group_text
-
-    path = Path(__file__).resolve().parents[2] / "data" / "global-channel-catalog.json"
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise HTTPException(
             503, "Global catalog missing or invalid; run the catalog refresh command"
@@ -445,7 +463,7 @@ async def global_directory(scan: bool = False) -> dict:
         raise HTTPException(503, "Catalog exceeds size limit")
     existing = {c.key.upper() for c in await ChannelRepository.get_all()}
     rows = []
-    buckets = {}
+    buckets: dict[int, list[tuple[bytes, dict]]] = {}
     for name in names:
         key = sha256(name.encode()).digest()[:16]
         row = {
@@ -459,13 +477,23 @@ async def global_directory(scan: bool = False) -> dict:
         if not row["added"]:
             buckets.setdefault(sha256(key).digest()[0], []).append((key, row))
     if scan:
-        async for _, data, timestamp in RawPacketRepository.stream_all_undecrypted():
-            packet = parse_packet(data)
-            if packet and packet.payload_type == PayloadType.GROUP_TEXT and packet.payload:
-                for key, row in buckets.get(packet.payload[0], []):
-                    result = decrypt_group_text(packet.payload, key)
-                    if result and result.sender and result.message:
-                        row["packets"] += 1
-                        row["last_heard"] = max(row["last_heard"] or 0, timestamp)
-            await asyncio.sleep(0)
+        await _scan_undecrypted(buckets)
     return {"channels": rows, "scanned": scan}
+
+
+@router.get("/global-directory/try")
+async def try_channel_name(name: str) -> dict:
+    """Test one typed hashtag name against the stored undecrypted packets."""
+    normalized = _normalize_bulk_hashtag_name(name)
+    if normalized is None:
+        raise HTTPException(400, "Enter a channel name (up to 31 bytes after the #)")
+    key = sha256(normalized.encode()).digest()[:16]
+    row = {
+        "name": normalized,
+        "key": key.hex().upper(),
+        "added": key.hex().upper() in {c.key.upper() for c in await ChannelRepository.get_all()},
+        "packets": 0,
+        "last_heard": None,
+    }
+    await _scan_undecrypted({sha256(key).digest()[0]: [(key, row)]})
+    return row

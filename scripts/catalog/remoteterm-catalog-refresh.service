@@ -5,6 +5,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+EnvironmentFile=-/etc/remoteterm-catalog-refresh.env
 ExecStart=/usr/bin/python3 /usr/local/lib/remoteterm-catalog-refresh.py
 NoNewPrivileges=true
 ProtectSystem=strict
