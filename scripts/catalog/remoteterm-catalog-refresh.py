@@ -408,10 +408,20 @@ class MeshMapper:
     @staticmethod
     def fail(exc):
         try:
-            code = json.loads(exc.read(4096)).get("error", "")
-        except (ValueError, AttributeError, OSError):
-            code = ""
-        label = f"HTTP {exc.code} {code}".strip()
+            raw = exc.read(4096).decode("utf-8", "replace")
+        except (AttributeError, OSError):
+            raw = ""
+        code = detail = ""
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            code = str(data.get("error") or data.get("code") or "")
+            detail = str(data.get("message") or data.get("detail") or "")
+        elif raw.strip():
+            detail = " ".join(raw.split())[:120]
+        label = " ".join(p for p in (f"HTTP {exc.code}", code, detail[:120]) if p)
         if exc.code == 401 or code in ("api_not_allowed", "wrong_key_type", "ip_not_allowed"):
             raise Stop(
                 f"{label}: check the key, its permissions, and (GLOBAL keys) the registered address"
